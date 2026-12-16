@@ -1,144 +1,127 @@
 /* =======================================================================
-   ПР8: СЕРВЕР НА EXPRESS + БАЗА ДАННЫХ SQLITE
+   ПР9-10: СЕРВЕР EXPRESS + БАЗА ДАННЫХ SQLITE (blog.db, таблица posts)
    ======================================================================= */
 
 const express = require('express');
-const sqlite3 = require('sqlite3').verbose(); // Подключаем SQLite
+const sqlite3 = require('sqlite3').verbose(); // Подключаем драйвер SQLite
 
 const app = express();
 const PORT = 3000;
 
-// Middleware для обработки JSON-данных (нужно для POST-запросов)
+// Разбираем тело запроса в формате JSON (нужно для POST/PATCH)
 app.use(express.json());
 
-// Раздаём статические файлы из папки 'public'
+// Раздаём статические файлы фронтенда из папки 'public'
 app.use(express.static('public'));
 
-// 1. Инициализация базы данных SQLite (файл database.db создастся автоматически в корне)
-const db = new sqlite3.Database('./database.db', (err) => {
+// 1. Подключаемся к файлу базы данных.
+//    Если blog.db нет — Node.js создаст его автоматически.
+const db = new sqlite3.Database('./blog.db', (err) => {
     if (err) {
-        console.error('❌ Ошибка подключения к БД:', err.message);
+        console.error('❌ Ошибка подключения к базе данных:', err.message);
     } else {
-        console.log('✅ Подключено к базе данных SQLite');
-        
-        // Создаём таблицу articles, если её ещё нет
-        db.run(`CREATE TABLE IF NOT EXISTS articles (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT NOT NULL,
-            date TEXT NOT NULL,
-            isoDate TEXT NOT NULL,
-            text TEXT NOT NULL,
-            tags TEXT
-        )`, (err) => {
-            if (err) {
-                console.error('❌ Ошибка создания таблицы:', err.message);
-            } else {
-                console.log('✅ Таблица "articles" готова');
-                
-                // Проверяем, пуста ли таблица, и если да — добавляем начальные данные
-                db.get("SELECT COUNT(*) as count FROM articles", (err, row) => {
-                    if (row.count === 0) {
-                        const initialArticles = [
-                            { title: "Что такое алгоритм? Примеры из жизни", date: "19 сентября 2026", isoDate: "2026-09-19", text: "Алгоритм — это последовательность действий для достижения цели. Мы сталкиваемся с ними каждый день: рецепт бутерброда, маршрут до школы или инструкция по сборке LEGO.", tags: "#алгоритм #информатика #5класс" },
-                            { title: "Создаём первую игру в Scratch", date: "15 сентября 2026", isoDate: "2026-09-15", text: "Сегодня на уроке мы написали наш первый алгоритм для кота из Scratch. Мы использовали блоки из раздела «Движение».", tags: "#scratch #программирование #игры" },
-                            { title: "Циклы и переменные: делаем игру сложнее", date: "10 сентября 2026", isoDate: "2026-09-10", text: "Чтобы игра стала интереснее, мы добавляем переменные для счёта и используем циклы 'повторять всегда'.", tags: "#циклы #переменные #scratch" }
-                        ];
-                        
-                        const stmt = db.prepare("INSERT INTO articles (title, date, isoDate, text, tags) VALUES (?, ?, ?, ?, ?)");
-                        initialArticles.forEach(article => {
-                            stmt.run(article.title, article.date, article.isoDate, article.text, article.tags);
-                        });
-                        stmt.finalize();
-                        console.log('✅ Начальные данные добавлены в БД');
-                    }
-                });
-            }
-        });
+        console.log('✅ Успешное подключение к базе данных SQLite (blog.db).');
     }
 });
 
-// 2. API: Получить все статьи (GET)
-app.get('/api/articles', (req, res) => {
-    db.all("SELECT * FROM articles ORDER BY id DESC", [], (err, rows) => {
-        if (err) {
-            res.status(500).json({ error: err.message });
-            return;
+// 2. Проектирование таблицы и начальное наполнение.
+//    Метод serialize() гарантирует, что команды к БД выполняются
+//    строго по очереди (важно для CREATE → проверка → INSERT).
+db.serialize(() => {
+    // 2.1. Создаём таблицу posts, если её ещё нет
+    db.run(`CREATE TABLE IF NOT EXISTS posts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        date TEXT NOT NULL,
+        isoDate TEXT NOT NULL,
+        text TEXT NOT NULL,
+        tags TEXT DEFAULT '#информатика',
+        likes INTEGER DEFAULT 0
+    )`);
+
+    // 2.2. Проверяем, пустая ли таблица. Если да — добавляем стартовые статьи
+    db.get('SELECT COUNT(*) AS count FROM posts', (err, row) => {
+        if (row.count === 0) {
+            const insert = 'INSERT INTO posts (title, date, isoDate, text, tags) VALUES (?, ?, ?, ?, ?)';
+            db.run(insert, [
+                'Что такое алгоритм? Примеры из жизни',
+                '19 сентября 2026',
+                '2026-09-19',
+                'Алгоритм — это последовательность действий для достижения цели. Мы сталкиваемся с ними каждый день: рецепт бутерброда, маршрут до школы или инструкция по сборке LEGO.',
+                '#алгоритм #информатика #5класс'
+            ]);
+            db.run(insert, [
+                'Создаём первую игру в Scratch',
+                '15 сентября 2026',
+                '2026-09-15',
+                'Сегодня на уроке мы написали наш первый алгоритм для кота из Scratch. Мы использовали блоки из раздела «Движение». Алгоритм получился простым: когда зелёный флаг нажат, двигаться 10 шагов и оттолкнуться от края.',
+                '#scratch #программирование #игры'
+            ]);
+            console.log('✅ Стартовые статьи успешно добавлены в базу данных.');
         }
-        res.json(rows);
     });
 });
 
-// 3. API: Добавить новую статью (POST)
-app.post('/api/articles', (req, res) => {
-    const { title, text, tags } = req.body;
-    const today = new Date();
-    const formattedDate = today.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
-    const isoDate = today.toISOString().split('T')[0];
-    const finalTags = tags || "#информатика";
+// 3. ЭНДПОИНТЫ (маршруты REST API)
 
-    const sql = "INSERT INTO articles (title, date, isoDate, text, tags) VALUES (?, ?, ?, ?, ?)";
-    db.run(sql, [title, formattedDate, isoDate, text, finalTags], function(err) {
+// 3.1. GET /api/posts — получить ВСЕ статьи (свежие сверху)
+app.get('/api/posts', (req, res) => {
+    // Сортируем по id в обратном порядке (DESC), чтобы новые были сверху
+    const sql = 'SELECT * FROM posts ORDER BY id DESC';
+    db.all(sql, [], (err, rows) => {
         if (err) {
-            res.status(500).json({ error: err.message });
-            return;
+            return res.status(500).json({ error: err.message });
         }
-        // Возвращаем созданную статью с её новым ID
-        res.json({ 
-            id: this.lastID, 
-            title, 
-            date: formattedDate, 
-            isoDate, 
-            text, 
-            tags: finalTags 
+        res.json(rows); // Отправляем массив строк из БД клиенту
+    });
+});
+
+// 3.2. POST /api/posts — безопасно добавить новую статью
+//      Используем плейсхолдеры ? для защиты от SQL-инъекций
+app.post('/api/posts', (req, res) => {
+    const { title, date, isoDate, text, tags } = req.body;
+
+    // Серверная валидация (никогда не доверяем только фронтенду)
+    if (!title || !text) {
+        return res.status(400).json({ error: 'Заголовок и текст статьи обязательны!' });
+    }
+
+    const sql = 'INSERT INTO posts (title, date, isoDate, text, tags) VALUES (?, ?, ?, ?, ?)';
+    const params = [title, date, isoDate, text, tags || '#информатика'];
+
+    // Используем обычную function(err), чтобы внутри был доступен this.lastID
+    db.run(sql, params, function(err) {
+        if (err) {
+            return res.status(500).json({ error: err.message });
+        }
+        // Возвращаем клиенту статус 201 (Created) и объект новой статьи с её ID из БД
+        res.status(201).json({
+            id: this.lastID,
+            title,
+            date,
+            isoDate,
+            text,
+            tags: tags || '#информатика',
+            likes: 0
         });
     });
 });
 
-// 4. API: Получить ОДНУ статью по ID (динамический параметр URL)
-app.get('/api/articles/:id', (req, res) => {
-    const postId = Number(req.params.id);
+// 3.3. PATCH /api/posts/:id/like — увеличить счётчик лайков (задание повышенной сложности)
+//      Демонстрирует оператор UPDATE
+app.patch('/api/posts/:id/like', (req, res) => {
+    const postId = req.params.id; // Получаем ID статьи из адресной строки
+    const sql = 'UPDATE posts SET likes = likes + 1 WHERE id = ?';
 
-    db.get("SELECT * FROM articles WHERE id = ?", [postId], (err, post) => {
-        if (err) {
-            res.status(500).json({ error: err.message });
-            return;
-        }
-        if (!post) {
-            res.status(404).json({ error: 'Статья с таким ID не найдена' });
-            return;
-        }
-        res.json(post);
-    });
-});
-
-// 5. API: Удалить статью по ID (HTTP-метод DELETE) - ЗАДАНИЕ 4.3
-app.delete('/api/articles/:id', (req, res) => {
-    const postId = Number(req.params.id);
-    
-    const sql = "DELETE FROM articles WHERE id = ?";
-    // Важно использовать function(err), а не стрелочную функцию, чтобы работал this.changes
     db.run(sql, [postId], function(err) {
         if (err) {
-            res.status(500).json({ error: err.message });
-            return;
+            return res.status(500).json({ error: err.message });
         }
-        
-        // this.changes показывает, сколько строк было реально удалено (0 или 1)
-        if (this.changes === 0) {
-            res.status(404).json({ error: 'Статья с таким ID не найдена' });
-            return;
-        }
-        
-        res.status(200).json({ 
-            message: 'Статья успешно удалена', 
-            deletedId: postId 
-        });
+        res.json({ message: 'Лайк засчитан', changes: this.changes });
     });
 });
 
-// 6. Запуск сервера
+// 4. Запуск сервера
 app.listen(PORT, () => {
-    console.log(`🚀 Сервер успешно запущен!`);
-    console.log(`🌐 Сайт: http://localhost:${PORT}`);
-    console.log(`📡 API статей: http://localhost:${PORT}/api/articles`);
+    console.log(`🚀 Сервер и API запущены: http://localhost:${PORT}`);
 });
